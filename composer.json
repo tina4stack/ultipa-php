@@ -1,0 +1,30 @@
+{
+    "name": "tina4stack/ultipa",
+    "description": "Thin gRPC client for the Ultipa graph database (ultipa-gqldb) — the Ultipa driver behind Tina4's graph layer",
+    "type": "library",
+    "keywords": ["ultipa", "graph", "gqldb", "gql", "grpc", "tina4"],
+    "homepage": "https://github.com/tina4stack/ultipa-php",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Tina4 Stack",
+            "email": "info@tina4.com"
+        }
+    ],
+    "require": {
+        "php": ">=8.1",
+        "ext-grpc": "*",
+        "grpc/grpc": "^1.57",
+        "google/protobuf": "^3.25 || ^4.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Tina4\\Ultipa\\": "src/",
+            "Gqldb\\": "src/Gen/Gqldb/",
+            "GPBMetadata\\": "src/Gen/GPBMetadata/"
+        }
+    },
+    "scripts": {
+        "test": "php tests/test_driver.php"
+    }
+}
