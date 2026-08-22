@@ -35,7 +35,8 @@ database** (`ultipa-gqldb`), written in PHP. It is the Ultipa driver behind
 [Tina4](https://tina4.com)'s graph data layer — but has **no Tina4 dependency** and
 is perfectly usable on its own. Tina4's core stays zero-dependency; this driver is
 an *optional* package loaded only for `ultipa://` connections, speaking gRPC directly
-(the `grpc` PECL extension plus `grpc/grpc` and `google/protobuf`).
+(the `grpc` PECL extension plus `grpc/grpc` for framing, and this package's own
+hand-rolled proto3 codec for the payloads — **no `google/protobuf` runtime dependency**).
 
 > **Ultipa** is a high-performance graph database with a GQL (ISO/IEC 39075) query
 > surface. Learn more at **[ultipa.com](https://www.ultipa.com)** · docs at
@@ -46,9 +47,10 @@ an *optional* package loaded only for `ultipa://` connections, speaking gRPC dir
 - **Complete value decoding.** Every gqldb `PropertyType` is decoded to a natural
   PHP value — including the composites and temporals most thin clients skip
   (see [Type support](#type-support)).
-- **Real gRPC, vendored stubs.** Generated protobuf message classes and service
-  stubs ship inside the package (`src/Gen/`), so there is no reflection round-trip
-  and no codegen step at install time.
+- **Real gRPC, no protobuf runtime.** Uses the `grpc` PECL extension for HTTP/2 +
+  gRPC framing, and this package's own hand-rolled proto3 codec (`src/Pb/`) for
+  the payloads — so `composer require` never drags in `google/protobuf` and its
+  version churn.
 - **Fails loud.** A bad statement throws; it never returns a falsy value you might
   miss. An unreachable host throws within your `connectTimeout`.
 - **Cross-language parity.** The same driver exists for
@@ -63,7 +65,7 @@ an *optional* package loaded only for `ultipa://` connections, speaking gRPC dir
 - The **`grpc` PECL extension** (`ext-grpc`) at runtime
   - Linux/macOS: `pecl install grpc`
   - Windows: install a matching `php_grpc.dll` and add `extension=grpc` to `php.ini`
-- Composer packages `grpc/grpc` and `google/protobuf` (pulled in automatically)
+- Composer package `grpc/grpc` (pulled in automatically); no `google/protobuf`
 
 ## Install
 

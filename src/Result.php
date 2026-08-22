@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tina4\Ultipa;
 
-use Gqldb\GqlResponse;
+use Tina4\Ultipa\Pb\GqlResponse;
 
 /**
  * A gqldb result set - columns + rows, shaped like Tina4's DatabaseResult.
@@ -25,41 +25,34 @@ class Result implements \IteratorAggregate, \Countable
 
     public function __construct(GqlResponse $resp)
     {
-        $this->columns = [];
-        foreach ($resp->getColumns() as $c) {
-            $this->columns[] = $c;
-        }
+        $this->columns = $resp->columns;
 
         $this->rows = [];
-        foreach ($resp->getRows() as $row) {
+        foreach ($resp->rows as $row) {
             $decoded = [];
-            foreach ($row->getValues() as $v) {
+            foreach ($row->values as $v) {
                 $decoded[] = Codec::decode($v);
             }
             $this->rows[] = $decoded;
         }
 
-        $this->rowCount = (int) $resp->getRowCount();
-        $this->rowsAffected = (int) $resp->getRowsAffected();
-        $this->currentGraph = $resp->getCurrentGraph();
+        $this->rowCount = $resp->rowCount;
+        $this->rowsAffected = $resp->rowsAffected;
+        $this->currentGraph = $resp->currentGraph;
+        $this->warnings = $resp->warnings;
 
-        $this->warnings = [];
-        foreach ($resp->getWarnings() as $w) {
-            $this->warnings[] = $w;
-        }
-
-        $d = $resp->getDmlStats();
+        $d = $resp->dmlStats;
         $this->dmlStats = $d === null ? [
             'inserted_nodes' => 0, 'inserted_edges' => 0,
             'deleted_nodes' => 0, 'deleted_edges' => 0,
             'set_nodes' => 0, 'set_edges' => 0,
         ] : [
-            'inserted_nodes' => (int) $d->getInsertedNodes(),
-            'inserted_edges' => (int) $d->getInsertedEdges(),
-            'deleted_nodes' => (int) $d->getDeletedNodes(),
-            'deleted_edges' => (int) $d->getDeletedEdges(),
-            'set_nodes' => (int) $d->getSetNodes(),
-            'set_edges' => (int) $d->getSetEdges(),
+            'inserted_nodes' => $d->insertedNodes,
+            'inserted_edges' => $d->insertedEdges,
+            'deleted_nodes' => $d->deletedNodes,
+            'deleted_edges' => $d->deletedEdges,
+            'set_nodes' => $d->setNodes,
+            'set_edges' => $d->setEdges,
         ];
     }
 

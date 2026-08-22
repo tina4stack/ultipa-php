@@ -7,17 +7,21 @@
  * then that id rides every call as the gRPC metadata header `session-id`.
  * Query: QueryService.Gql(GqlRequest) -> GqlResponse. This is the whole surface the
  * Tina4 graph adapter needs; node/edge/traverse are built in GQL on top of query().
+ *
+ * We use grpc/grpc's PHP extension for HTTP/2 + gRPC framing, and our own
+ * hand-rolled proto3 codec in `Tina4\Ultipa\Pb` for the message payloads —
+ * no runtime dependency on the `google/protobuf` PHP package.
  */
 
 declare(strict_types=1);
 
 namespace Tina4\Ultipa;
 
-use Gqldb\GqlRequest;
-use Gqldb\LoginRequest;
-use Gqldb\Parameter;
-use Gqldb\QueryServiceClient;
-use Gqldb\SessionServiceClient;
+use Tina4\Ultipa\Pb\GqlRequest;
+use Tina4\Ultipa\Pb\LoginRequest;
+use Tina4\Ultipa\Pb\Parameter;
+use Tina4\Ultipa\Rpc\QueryServiceStub;
+use Tina4\Ultipa\Rpc\SessionServiceStub;
 
 class Client
 {
@@ -32,8 +36,8 @@ class Client
     public bool $useTls;
     public ?string $serverVersion = null;
 
-    private ?SessionServiceClient $sessionStub = null;
-    private ?QueryServiceClient $queryStub = null;
+    private ?SessionServiceStub $sessionStub = null;
+    private ?QueryServiceStub $queryStub = null;
     private ?int $sessionId = null;
 
     public function __construct(
@@ -97,7 +101,7 @@ class Client
             : \Grpc\ChannelCredentials::createInsecure();
         $opts = ['credentials' => $creds];
 
-        $this->sessionStub = new SessionServiceClient($target, $opts);
+        $this->sessionStub = new SessionServiceStub($target, $opts);
 
         $started = microtime(true);
         $timeoutMicros = (int) ($this->connectTimeout * 1_000_000);
@@ -110,12 +114,13 @@ class Client
 
         // grpc persists channels keyed by target + args, so the query stub reuses
         // the connection the session stub just made ready.
-        $this->queryStub = new QueryServiceClient($target, $opts);
+        $this->queryStub = new QueryServiceStub($target, $opts);
 
-        $loginReq = (new LoginRequest())
-            ->setUsername($this->username ?? '')
-            ->setPassword($this->password ?? '')
-            ->setDefaultGraph($this->graph);
+        $loginReq = new LoginRequest([
+            'username'     => $this->username ?? '',
+            'password'     => $this->password ?? '',
+            'defaultGraph' => $this->graph,
+        ]);
 
         [$resp, $status] = $this->sessionStub
             ->Login($loginReq, [], ['timeout' => $timeoutMicros])
@@ -129,8 +134,8 @@ class Client
         // session_id is a proto uint64; PHP surfaces it as a signed int64. Keep the
         // raw int so the GqlRequest.session_id bit pattern is preserved, and format
         // it unsigned for the `session-id` metadata header (see metadata()).
-        $this->sessionId = $resp->getSessionId();
-        $this->serverVersion = $resp->getServerVersion();
+        $this->sessionId = $resp->sessionId;
+        $this->serverVersion = $resp->serverVersion;
         return $this;
     }
 
@@ -158,22 +163,24 @@ class Client
     ): Result {
         $this->connect();
 
-        $req = (new GqlRequest())
-            ->setGql($gql)
-            ->setGraphName($graph ?? $this->graph)
-            ->setSessionId($this->sessionId ?? 0)
-            ->setReadOnly($readOnly)
-            ->setTimeout($timeout ?? 0);
-
+        $parameters = [];
         if (!empty($params)) {
-            $parameters = [];
             foreach ($params as $name => $value) {
-                $parameters[] = (new Parameter())
-                    ->setName((string) $name)
-                    ->setValue(Codec::encode($value));
+                $parameters[] = new Parameter([
+                    'name'  => (string) $name,
+                    'value' => Codec::encode($value),
+                ]);
             }
-            $req->setParameters($parameters);
         }
+
+        $req = new GqlRequest([
+            'gql'        => $gql,
+            'graphName'  => $graph ?? $this->graph,
+            'parameters' => $parameters,
+            'sessionId'  => $this->sessionId ?? 0,
+            'readOnly'   => $readOnly,
+            'timeout'    => $timeout ?? 0,
+        ]);
 
         [$resp, $status] = $this->queryStub->Gql($req, $this->metadata())->wait();
 

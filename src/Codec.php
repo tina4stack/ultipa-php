@@ -17,7 +17,7 @@ declare(strict_types=1);
 
 namespace Tina4\Ultipa;
 
-use Gqldb\TypedValue;
+use Tina4\Ultipa\Pb\TypedValue;
 
 final class Codec
 {
@@ -65,11 +65,11 @@ final class Codec
      */
     public static function decode(TypedValue $tv)
     {
-        $type = $tv->getType();
-        if ($tv->getIsNull() || $type === self::T_NULL || $type === self::T_UNSET) {
+        $type = $tv->type;
+        if ($tv->isNull || $type === self::T_NULL || $type === self::T_UNSET) {
             return null;
         }
-        return self::scalar($type, $tv->getData());
+        return self::scalar($type, $tv->data);
     }
 
     /**
@@ -569,26 +569,25 @@ final class Codec
         if ($value instanceof TypedValue) {
             return $value;
         }
-        $tv = new TypedValue();
         if ($value === null) {
-            return $tv->setType(self::T_NULL)->setIsNull(true);
+            return new TypedValue(['type' => self::T_NULL, 'isNull' => true]);
         }
         if (is_bool($value)) {
-            return $tv->setType(self::T_BOOL)->setData($value ? "\x01" : "\x00");
+            return new TypedValue(['type' => self::T_BOOL, 'data' => $value ? "\x01" : "\x00"]);
         }
         if (is_int($value)) {
-            return $tv->setType(self::T_INT64)->setData(pack('q', $value));
+            return new TypedValue(['type' => self::T_INT64, 'data' => pack('q', $value)]);
         }
         if (is_float($value)) {
-            return $tv->setType(self::T_DOUBLE)->setData(pack('e', $value));
+            return new TypedValue(['type' => self::T_DOUBLE, 'data' => pack('e', $value)]);
         }
         // string and anything else -> UTF-8 string.
-        return $tv->setType(self::T_STRING)->setData((string) $value);
+        return new TypedValue(['type' => self::T_STRING, 'data' => (string) $value]);
     }
 
     /** Build a BLOB TypedValue from raw bytes, for binary query parameters. */
     public static function blob(string $bytes): TypedValue
     {
-        return (new TypedValue())->setType(self::T_BLOB)->setData($bytes);
+        return new TypedValue(['type' => self::T_BLOB, 'data' => $bytes]);
     }
 }
