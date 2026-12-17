@@ -5,8 +5,10 @@
  *
  * Auth: SessionService.Login(username, password[, default_graph]) -> session_id,
  * then that id rides every call as the gRPC metadata header `session-id`.
- * Query: QueryService.Gql(GqlRequest) -> GqlResponse. This is the whole surface the
- * Tina4 graph adapter needs; node/edge/traverse are built in GQL on top of query().
+ * Query: QueryService.Gql(GqlRequest) -> GqlResponse, or QueryService.GqlStream for
+ * results too large for one response (the server refuses those on Gql with "result
+ * set too large"). This is the whole surface the Tina4 graph adapter needs;
+ * node/edge/traverse are built in GQL on top of query().
  *
  * We use grpc/grpc's PHP extension for HTTP/2 + gRPC framing, and our own
  * hand-rolled proto3 codec in `Tina4\Ultipa\Pb` for the message payloads —
@@ -18,6 +20,7 @@ declare(strict_types=1);
 namespace Tina4\Ultipa;
 
 use Tina4\Ultipa\Pb\GqlRequest;
+use Tina4\Ultipa\Pb\GqlResponse;
 use Tina4\Ultipa\Pb\LoginRequest;
 use Tina4\Ultipa\Pb\Parameter;
 use Tina4\Ultipa\Rpc\QueryServiceStub;
@@ -26,6 +29,9 @@ use Tina4\Ultipa\Rpc\SessionServiceStub;
 class Client
 {
     public const DEFAULT_PORT = 60061;
+
+    /** What the server says on Gql when a result is too big for one response. */
+    public const TOO_LARGE = 'result set too large';
 
     public string $host;
     public int $port;
@@ -152,6 +158,10 @@ class Client
     /**
      * Run a GQL statement and return a Result. Throws UltipaError on error.
      *
+     * A read whose result the server will not return in one response ("result set
+     * too large") is run again through GqlStream and its batches joined, so a
+     * whole-graph read just works. A write is never run twice.
+     *
      * @param array<string, mixed>|null $params
      */
     public function query(
@@ -162,7 +172,49 @@ class Client
         ?int $timeout = null
     ): Result {
         $this->connect();
+        $req = $this->request($gql, $params, $graph, $readOnly, $timeout);
 
+        [$resp, $status] = $this->queryStub->Gql($req, $this->metadata())->wait();
+
+        if ($status->code !== \Grpc\STATUS_OK) {
+            if ($readOnly && str_contains((string) ($status->details ?? ''), self::TOO_LARGE)) {
+                return $this->collect($req);
+            }
+            throw self::wrap($status, 'gql failed');
+        }
+        return new Result($resp);
+    }
+
+    /**
+     * Run a GQL statement through GqlStream and yield its rows as associative
+     * arrays keyed by column, a server batch at a time - for results too big to
+     * hold at once. Throws UltipaError on error.
+     *
+     * @param array<string, mixed>|null $params
+     * @return \Generator<int, array<string, mixed>>
+     */
+    public function stream(
+        string $gql,
+        ?array $params = null,
+        ?string $graph = null,
+        bool $readOnly = true,
+        ?int $timeout = null
+    ): \Generator {
+        $this->connect();
+        $req = $this->request($gql, $params, $graph, $readOnly, $timeout);
+        foreach ($this->batches($req) as $resp) {
+            yield from (new Result($resp))->dicts();
+        }
+    }
+
+    /** @param array<string, mixed>|null $params */
+    private function request(
+        string $gql,
+        ?array $params,
+        ?string $graph,
+        bool $readOnly,
+        ?int $timeout
+    ): GqlRequest {
         $parameters = [];
         if (!empty($params)) {
             foreach ($params as $name => $value) {
@@ -173,7 +225,7 @@ class Client
             }
         }
 
-        $req = new GqlRequest([
+        return new GqlRequest([
             'gql'        => $gql,
             'graphName'  => $graph ?? $this->graph,
             'parameters' => $parameters,
@@ -181,13 +233,33 @@ class Client
             'readOnly'   => $readOnly,
             'timeout'    => $timeout ?? 0,
         ]);
+    }
 
-        [$resp, $status] = $this->queryStub->Gql($req, $this->metadata())->wait();
-
-        if ($status->code !== \Grpc\STATUS_OK) {
-            throw self::wrap($status, 'gql failed');
+    /**
+     * The GqlResponse batches of a GqlStream call, in order.
+     *
+     * @return \Generator<int, GqlResponse>
+     */
+    private function batches(GqlRequest $req): \Generator
+    {
+        $call = $this->queryStub->GqlStream($req, $this->metadata());
+        foreach ($call->responses() as $resp) {
+            yield $resp;
         }
-        return new Result($resp);
+        $status = $call->getStatus();
+        if ($status->code !== \Grpc\STATUS_OK) {
+            throw self::wrap($status, 'gql stream failed');
+        }
+    }
+
+    /** Read a whole streamed result into one Result. */
+    private function collect(GqlRequest $req): Result
+    {
+        $result = null;
+        foreach ($this->batches($req) as $resp) {
+            $result = $result === null ? new Result($resp) : $result->extend($resp);
+        }
+        return $result ?? new Result(new GqlResponse());
     }
 
     /**

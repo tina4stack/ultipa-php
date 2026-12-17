@@ -117,6 +117,19 @@ and return a `Result`:
 | `->scalar()` | first cell of the first row |
 | `->rowsAffected`, `->dmlStats`, `->warnings` | write metadata |
 
+**Large results.** gqldb 6.3 refuses a result too big for one response on the plain
+call ("result set too large, use streaming API"). `query()` then reads it through
+`QueryService.GqlStream` and joins the batches, so a whole-graph read just works;
+a write is never run twice. To work through a large result without holding it all,
+use `stream()`, a generator that yields rows as associative arrays a server batch
+at a time:
+
+```php
+foreach ($db->stream("MATCH (a)-[e]->(b) RETURN e") as $row) {
+    // ...
+}
+```
+
 `Result` is iterable and countable, so `foreach ($result as $row)` yields the
 associative rows directly. Errors: a bad statement throws
 `Tina4\Ultipa\UltipaError`; an unreachable host throws `Tina4\Ultipa\ConnectError`
@@ -193,7 +206,8 @@ TINA4_TEST_ULTIPA_URL=ultipa://admin:password@host:60061 php tests/test_driver.p
 ```
 
 The suite covers scalar round-trip, node write/read with a bound parameter, a bad
-statement throwing `UltipaError`, and a connect timeout throwing `ConnectError`.
+statement throwing `UltipaError`, a 25,000-row read by `query()` and by `stream()`,
+and a connect timeout throwing `ConnectError`.
 
 ## Links
 

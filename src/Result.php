@@ -57,6 +57,27 @@ class Result implements \IteratorAggregate, \Countable
     }
 
     /**
+     * Add the rows of a further streamed batch: columns from the first batch,
+     * rows and warnings joined, row count = total rows.
+     */
+    public function extend(GqlResponse $resp): self
+    {
+        if (empty($this->columns)) {
+            $this->columns = $resp->columns;
+        }
+        foreach ($resp->rows as $row) {
+            $decoded = [];
+            foreach ($row->values as $v) {
+                $decoded[] = Codec::decode($v);
+            }
+            $this->rows[] = $decoded;
+        }
+        $this->rowCount = count($this->rows);
+        $this->warnings = array_merge($this->warnings, $resp->warnings);
+        return $this;
+    }
+
+    /**
      * Rows as associative arrays keyed by column name.
      *
      * @return array<int, array<string, mixed>>

@@ -40,4 +40,23 @@ class QueryServiceStub extends \Grpc\BaseStub
             $options
         );
     }
+
+    /**
+     * Server-streaming form of Gql: the same GqlRequest, answered by one
+     * GqlResponse per server batch (100 rows by default), the last with
+     * has_more = false. gqldb 6.3 sends results too big for one response here.
+     *
+     * @param array<string, array<int, string>> $metadata
+     * @param array<string, mixed> $options
+     */
+    public function GqlStream(GqlRequest $argument, array $metadata = [], array $options = []): \Grpc\ServerStreamingCall
+    {
+        return $this->_serverStreamRequest(
+            '/gqldb.QueryService/GqlStream',
+            $argument,
+            [GqlResponse::class, 'decode'],
+            $metadata,
+            $options
+        );
+    }
 }

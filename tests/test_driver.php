@@ -147,23 +147,13 @@ function test_map_decode(Client $db): void
     );
     check(is_int($first['count']), 'labelCount count must be an int: ' . json_encode($first));
 
-    // A known label (Person/Company) must be present with a numeric count.
+    // Every count must be numeric; the labels themselves depend on what the
+    // graph holds, so no seeded label is required.
     $byLabel = [];
     foreach ($lc as $entry) {
+        check(is_int($entry['count']), 'labelCount count must be an int: ' . json_encode($entry));
         $byLabel[$entry['label']] = $entry['count'];
     }
-    $known = null;
-    foreach (['Person', 'Company'] as $candidate) {
-        if (array_key_exists($candidate, $byLabel)) {
-            $known = $candidate;
-            break;
-        }
-    }
-    check(
-        $known !== null,
-        'expected a known label (Person/Company) in labelCounts: ' . json_encode(array_keys($byLabel))
-    );
-    check(is_int($byLabel[$known]), "count for {$known} must be numeric: " . var_export($byLabel[$known], true));
 
     $ep = $ov['edgePatterns'] ?? null;
     check(is_array($ep), 'edgePatterns must be an array: ' . json_encode(array_keys($ov)));
@@ -174,10 +164,7 @@ function test_map_decode(Client $db): void
         );
     }
 
-    printf(
-        "PASS map-decode        (db.overview: %d labels, %d edge patterns, %s=%d)\n",
-        count($lc), count($ep), $known, $byLabel[$known]
-    );
+    printf("PASS map-decode        (db.overview: %d labels, %d edge patterns)\n", count($lc), count($ep));
 }
 
 function test_datetime_decode(Client $db): void
@@ -237,11 +224,13 @@ function test_all_types_decode(Client $db): void
     echo "PASS all-types         (time/zoned-dt/point/vector/year-month/day-second)\n";
 }
 
-function test_path_decode(Client $db): void
+function test_path_decode(Client $db, string $label): void
 {
     // A whole PATH value: node/edge composites nested inside, each node carrying
-    // its 8-byte internal-id trailer (uuid).
-    $r = $db->query('MATCH p = (n:Person)-[e:KNOWS]->(m) RETURN p LIMIT 1');
+    // its 8-byte internal-id trailer (uuid). Its own two nodes and edge under the
+    // test label, so it needs no seeded data.
+    $db->execute("INSERT (:{$label} {name: 'P1'})-[:KNOWS]->(:{$label} {name: 'P2'})");
+    $r = $db->query("MATCH p = (n:{$label})-[e:KNOWS]->(m:{$label}) RETURN p LIMIT 1");
     check(!empty($r->rows), 'MATCH path must return at least one row');
     $p = $r->rows[0][0];
     check(is_array($p), 'path must decode to an array: ' . var_export($p, true));
@@ -294,6 +283,28 @@ function test_write_fails_loud(Client $db): void
     echo "PASS write-fails-loud\n";
 }
 
+function test_large_read(Client $db): void
+{
+    // 6.3.x refuses a result this size on the plain Gql call ("result set too large,
+    // use streaming API"); query() reads it through GqlStream instead, and stream()
+    // yields it a batch at a time.
+    $n = 25000;
+    $r = $db->query("UNWIND range(1, {$n}) AS x RETURN x");
+    check(
+        count($r) === $n && $r->rows[0] === [1] && $r->rows[$n - 1] === [$n],
+        'query(): ' . count($r) . ' rows, first ' . json_encode($r->rows[0] ?? null)
+    );
+    check($r->rowCount === $n, 'rowCount: ' . $r->rowCount);
+    $seen = 0;
+    $last = null;
+    foreach ($db->stream("UNWIND range(1, {$n}) AS x RETURN x") as $row) {
+        $seen++;
+        $last = $row;
+    }
+    check($seen === $n && $last === ['x' => $n], "stream(): {$seen} rows, last " . json_encode($last));
+    echo "PASS large-read        ({$n} rows by query() and by stream())\n";
+}
+
 function test_connect_timeout(): void
 {
     $started = microtime(true);
@@ -323,9 +334,10 @@ try {
     test_datetime_decode($db);
     test_date_decimal_decode($db);
     test_all_types_decode($db);
-    test_path_decode($db);
+    test_path_decode($db, $LABEL);
     test_blob_roundtrip($db);
     test_write_fails_loud($db);
+    test_large_read($db);
 } finally {
     cleanup($db, $LABEL);
     cleanup($db, $VIZLABEL);
